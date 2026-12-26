@@ -818,10 +818,10 @@ def _timeline_opt_out_suppresses_promotion(
 
     Applying it to every format instead is a regression: a 50-row timestamped
     mooncake trace with either flag drops from fixed_schedule/50 to
-    concurrency/10, silently replacing most of the workload. Those loaders do
-    not suppress the flags under fixed schedule, and ``--use-think-time-only``
-    documents no effect on non-Weka loaders, so there is no no-op to prevent
-    there -- only workload to lose.
+    concurrency/10, silently replacing most of the workload. ``DatasetResolver``
+    warns when fixed schedule overrides ``--ignore-trace-delays``, and
+    ``--use-think-time-only`` documents no effect on non-Weka loaders, so there
+    is no silent no-op to prevent there -- only workload to lose.
     """
     from aiperf.plugin.enums import CustomDatasetType
 

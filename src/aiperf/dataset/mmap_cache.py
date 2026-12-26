@@ -758,31 +758,31 @@ def _public_dataset_source_from_run(run: BenchmarkRun) -> dict[str, object] | No
     return source
 
 
-# Loaders that reconstruct through ``WekaTraceLoader`` and therefore honour
-# "fixed schedule wins over --ignore-trace-delays". The only other loader that
-# reads the flag (h_cua_perf) rejects it outright rather than honouring it
-# (``reject_ignore_trace_delays``), so no cache key there has an effective
-# value to track.
-_WEKA_RECONSTRUCTED_FORMATS = frozenset({"weka_trace", "tracelab"})
+# Formats whose loader honours "fixed schedule wins over --ignore-trace-delays".
+# The only other loader that reads the flag (h_cua_perf) rejects it outright
+# rather than honouring it (``reject_ignore_trace_delays``), so no cache key
+# there has an effective value to track.
+_IGNORE_TRACE_DELAYS_FORMATS = frozenset({"weka_trace", "tracelab", "mooncake_trace"})
 
 
-def _is_weka_reconstructed(dataset: object) -> bool:
-    """Whether this dataset's turns are rebuilt by ``WekaTraceLoader``.
+def _honors_ignore_trace_delays(dataset: object) -> bool:
+    """Whether this dataset's loader strips timing for ``--ignore-trace-delays``.
 
-    Covers all three routes into that loader: the ``weka_trace`` and
-    ``tracelab`` custom types, and the HuggingFace corpora, which reach it by
-    delegation rather than inheritance. ``PublicDataset`` carries no ``format``
-    field at all, so a format comparison alone silently misses every one of
-    them -- which is exactly the path the public-dataset timing metadata opens.
+    Covers the custom types above and the HuggingFace corpora, which reach
+    ``WekaTraceLoader`` or ``MooncakeTraceDatasetLoader`` by delegation rather
+    than inheritance. ``PublicDataset`` carries no ``format`` field at all, so a
+    format comparison alone silently misses every one of them -- which is exactly
+    the path the public-dataset timing metadata opens.
     """
     fmt = getattr(dataset, "format", None)
     if fmt is not None:
-        return str(fmt) in _WEKA_RECONSTRUCTED_FORMATS
+        return str(fmt) in _IGNORE_TRACE_DELAYS_FORMATS
 
     name = getattr(dataset, "dataset", None)
     if name is None:
         return False
 
+    from aiperf.dataset.loader.hf_mooncake_trace import HFMooncakeTraceDatasetLoader
     from aiperf.dataset.loader.semianalysis_cc_traces_weka import (
         SemiAnalysisCCTracesWekaLoader,
     )
@@ -790,38 +790,36 @@ def _is_weka_reconstructed(dataset: object) -> bool:
     try:
         loader = plugins.get_class("public_dataset_loader", str(name))
     except (TypeNotFoundError, KeyError, ValueError):
-        # An unregistered public dataset cannot be weka-reconstructed.
+        # An unregistered public dataset cannot honour the flag.
         # TypeNotFoundError is what the registry actually raises for an unknown
         # name; KeyError/ValueError cover the plainer lookup shapes. Anything
         # else (a broken plugin import) must surface rather than silently
         # degrade the cache key into serving a warm entry built under the other
         # timing mode.
         return False
-    return issubclass(loader, SemiAnalysisCCTracesWekaLoader)
+    return issubclass(
+        loader, (SemiAnalysisCCTracesWekaLoader, HFMooncakeTraceDatasetLoader)
+    )
 
 
 def _effective_ignore_trace_delays(cfg: AIPerfConfig, dataset: object) -> bool:
     """What the loader actually did with ``--ignore-trace-delays``.
 
-    ``WekaTraceLoader`` lets fixed-schedule replay win over the flag, so the raw
-    flag is not what bakes into the cached Turn timestamps. Keying on the raw flag lets a plain
-    ``--fixed-schedule`` run (which sets no start/end offsets, so every other
-    timing key matches) share an entry with a non-fixed run whose timestamps
-    were stripped, serving the wrong mode in either direction.
+    Fixed-schedule replay wins over the flag in every loader that honours it, so
+    the raw flag is not what bakes into the cached Turn timestamps. Keying on the
+    raw flag lets a plain ``--fixed-schedule`` run (which sets no start/end
+    offsets, so every other timing key matches) share an entry with a non-fixed
+    run whose timestamps were stripped, serving the wrong mode in either
+    direction.
 
-    Reads the same phase set the loader does (``get_profiling_phases``) so the
-    two cannot disagree; a fixed-schedule *warmup* phase must not be mistaken
-    for a fixed-schedule run here.
+    Asks the same question the loaders do (``strips_trace_timing``) so the two
+    cannot disagree.
     """
-    from aiperf.plugin.enums import PhaseType
-
     if not getattr(dataset, "ignore_trace_delays", False):
         return False
-    if not _is_weka_reconstructed(dataset):
+    if not _honors_ignore_trace_delays(dataset):
         return True
-    return not any(
-        phase.type == PhaseType.FIXED_SCHEDULE for phase in cfg.get_profiling_phases()
-    )
+    return cfg.strips_trace_timing()
 
 
 def _settings_payload_from_run(run: BenchmarkRun) -> dict[str, object]:

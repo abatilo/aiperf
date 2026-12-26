@@ -139,6 +139,11 @@ class MooncakeTraceDatasetLoader(BaseTraceDatasetLoader[MooncakeTrace]):
     def _group_traces(
         self, items: list[MooncakeTrace]
     ) -> dict[str, list[MooncakeTrace]]:
+        if self.run.cfg.strips_trace_timing():
+            for trace in items:
+                trace.timestamp = None
+                trace.delay = None
+
         data: dict[str, list[MooncakeTrace]] = defaultdict(list)
         for trace in items:
             session_id = trace.session_id or self.session_id_generator.next()

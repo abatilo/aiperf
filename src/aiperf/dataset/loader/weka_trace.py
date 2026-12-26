@@ -1128,15 +1128,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
         # orchestrator with nothing to schedule on and it fails on the first
         # turn. Honour that contract here rather than emitting None timestamps
         # the phase cannot use.
-        from aiperf.plugin.enums import PhaseType
-
-        under_fixed_schedule = any(
-            phase.type == PhaseType.FIXED_SCHEDULE
-            for phase in cfg.get_profiling_phases()
-        )
-        self._ignore_trace_delays_effective = (
-            self._ignore_trace_delays and not under_fixed_schedule
-        )
+        self._ignore_trace_delays_effective = cfg.strips_trace_timing()
 
         tok_name = tokenizer_cfg.name if tokenizer_cfg is not None else None
         if prompt_generator is not None:

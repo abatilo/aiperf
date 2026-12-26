@@ -21,6 +21,7 @@ from aiperf.common.aiperf_logger import AIPerfLogger
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from aiperf.config.config import BenchmarkConfig
     from aiperf.config.resolution.plan import BenchmarkRun
 
 _logger = AIPerfLogger(__name__)
@@ -59,6 +60,17 @@ def _warn_ignored_baseten_only_fields(
         _logger.warning(
             f"Dataset '{name}' resolved to {dataset_type}, which ignores the "
             f"baseten_trace-only replay option(s): {', '.join(ignored)}."
+        )
+
+
+def _warn_overridden_ignore_trace_delays(cfg: BenchmarkConfig) -> None:
+    """Warn when fixed schedule, possibly auto-promoted, overrides the flag."""
+    requested = getattr(cfg.get_default_dataset(), "ignore_trace_delays", False)
+    if requested and not cfg.strips_trace_timing():
+        _logger.warning(
+            "--ignore-trace-delays has no effect under fixed schedule, which "
+            "dispatches on the recorded timestamps. Pass --no-fixed-schedule "
+            "with --concurrency or --request-rate to drop the recorded timing."
         )
 
 
@@ -131,6 +143,7 @@ class DatasetResolver:
                 continue
             self._resolve_one(name=ds.name, ds=ds, format_map=format_map, acc=acc)
 
+        _warn_overridden_ignore_trace_delays(run.cfg)
         self._publish(run, acc)
 
     @staticmethod

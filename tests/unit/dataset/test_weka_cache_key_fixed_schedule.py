@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """A warm mmap cache must not undo "fixed schedule wins over ignore-trace-delays".
 
-The weka_trace loader lets fixed-schedule replay keep its timestamps even when
-`--ignore-trace-delays` is set. That decision bakes into the cached Turn
+The weka_trace and mooncake_trace loaders let fixed-schedule replay keep its
+timestamps even when `--ignore-trace-delays` is set. That decision bakes into the cached Turn
 timestamps, but the cache key used the raw flag -- and a plain `--fixed-schedule`
 run sets no start/end offsets, so its key matched a non-fixed run with the same
 flag exactly. Either direction serves the wrong mode from a warm entry: fixed
@@ -16,6 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from pytest import param
 
 from aiperf.common.environment import Environment
 from aiperf.config.flags.cli_config import CLIConfig
@@ -60,39 +61,45 @@ def _key(trace: Path, *, dataset_type, ignore: bool, fixed: bool) -> str | None:
     return mmap_cache.compute_cache_key_from_run(make_run_from_cli(CLIConfig(**kwargs)))
 
 
-def test_fixed_schedule_weka_does_not_share_a_key_with_non_fixed(tmp_path) -> None:
+HONORING_TYPES = [
+    param(CustomDatasetType.WEKA_TRACE, id="weka"),
+    param(CustomDatasetType.MOONCAKE_TRACE, id="mooncake"),
+]
+
+
+@pytest.mark.parametrize("dataset_type", HONORING_TYPES)
+def test_fixed_schedule_does_not_share_a_key_with_non_fixed(
+    tmp_path, dataset_type: CustomDatasetType
+) -> None:
     """Explicit --fixed-schedule against --disable-auto-fixed-schedule."""
     trace = _trace(tmp_path)
-    fixed = _key(
-        trace, dataset_type=CustomDatasetType.WEKA_TRACE, ignore=True, fixed=True
-    )
-    non_fixed = _key(
-        trace, dataset_type=CustomDatasetType.WEKA_TRACE, ignore=True, fixed=False
-    )
+    fixed = _key(trace, dataset_type=dataset_type, ignore=True, fixed=True)
+    non_fixed = _key(trace, dataset_type=dataset_type, ignore=True, fixed=False)
     assert fixed is not None and non_fixed is not None
     assert fixed != non_fixed
 
 
-def test_fixed_schedule_weka_matches_the_mode_it_actually_runs(tmp_path) -> None:
+@pytest.mark.parametrize("dataset_type", HONORING_TYPES)
+def test_fixed_schedule_matches_the_mode_it_actually_runs(
+    tmp_path, dataset_type: CustomDatasetType
+) -> None:
     """With the flag suppressed, it must key like a run that never passed it."""
     trace = _trace(tmp_path)
-    fixed_with_flag = _key(
-        trace, dataset_type=CustomDatasetType.WEKA_TRACE, ignore=True, fixed=True
-    )
+    fixed_with_flag = _key(trace, dataset_type=dataset_type, ignore=True, fixed=True)
     fixed_without_flag = _key(
-        trace, dataset_type=CustomDatasetType.WEKA_TRACE, ignore=False, fixed=True
+        trace, dataset_type=dataset_type, ignore=False, fixed=True
     )
     assert fixed_with_flag == fixed_without_flag
 
 
-def test_non_weka_keys_are_unchanged(tmp_path) -> None:
+def test_keys_of_formats_that_ignore_the_flag_are_unchanged(tmp_path) -> None:
     """Scoping matters: no other dataset's warm cache may be cold-started."""
     trace = _trace(tmp_path)
     a = _key(
-        trace, dataset_type=CustomDatasetType.MOONCAKE_TRACE, ignore=True, fixed=False
+        trace, dataset_type=CustomDatasetType.BAILIAN_TRACE, ignore=True, fixed=False
     )
     b = _key(
-        trace, dataset_type=CustomDatasetType.MOONCAKE_TRACE, ignore=True, fixed=True
+        trace, dataset_type=CustomDatasetType.BAILIAN_TRACE, ignore=True, fixed=True
     )
     assert a is not None and b is not None
     assert a == b
@@ -111,6 +118,10 @@ def _public_key(dataset: str, tmp_path, *, ignore: bool, fixed: bool) -> str | N
     else:
         kwargs["disable_auto_fixed_schedule"] = True
     return mmap_cache.compute_cache_key_from_run(make_run_from_cli(CLIConfig(**kwargs)))
+
+
+def test_mooncake_hf_is_keyed_like_a_local_mooncake_trace() -> None:
+    assert mmap_cache._honors_ignore_trace_delays(_Formatless("mooncake_hf")) is True
 
 
 def test_weka_public_datasets_are_keyed_on_the_effective_mode(tmp_path) -> None:
@@ -140,26 +151,26 @@ class _Formatless:
         self.dataset = dataset
 
 
-def test_a_dataset_with_neither_format_nor_name_is_not_weka_reconstructed() -> None:
-    """Neither probe applies, so the weka scoping must not claim the dataset.
+def test_a_dataset_with_neither_format_nor_name_does_not_honor_the_flag() -> None:
+    """Neither probe applies, so the honoring set must not claim the dataset.
 
     Claiming it would fold the effective-mode term into the key of every
     unrelated dataset, splitting warm entries that are genuinely identical and
     silently costing a full re-tokenization on each run.
     """
-    assert mmap_cache._is_weka_reconstructed(_Formatless(None)) is False
+    assert mmap_cache._honors_ignore_trace_delays(_Formatless(None)) is False
 
 
-def test_an_unregistered_public_dataset_is_not_weka_reconstructed() -> None:
-    """A name with no registered loader cannot be weka-reconstructed.
+def test_an_unregistered_public_dataset_does_not_honor_the_flag() -> None:
+    """A name with no registered loader cannot honor the flag.
 
     The lookup must degrade to False rather than propagating, because a typo'd
     or removed public dataset is diagnosed far more clearly downstream than as
     a cache-key crash.
     """
-    assert mmap_cache._is_weka_reconstructed(_Formatless("no_such_public_dataset")) is (
-        False
-    )
+    assert mmap_cache._honors_ignore_trace_delays(
+        _Formatless("no_such_public_dataset")
+    ) is (False)
 
 
 def test_a_broken_loader_plugin_surfaces_instead_of_degrading_the_key(
@@ -177,14 +188,18 @@ def test_a_broken_loader_plugin_surfaces_instead_of_degrading_the_key(
 
     monkeypatch.setattr(mmap_cache.plugins, "get_class", _boom)
     with pytest.raises(ImportError):
-        mmap_cache._is_weka_reconstructed(_Formatless("semianalysis_cc_traces_weka"))
+        mmap_cache._honors_ignore_trace_delays(
+            _Formatless("semianalysis_cc_traces_weka")
+        )
 
 
-def test_a_registered_non_weka_public_dataset_is_not_weka_reconstructed() -> None:
-    """A loader that is not the weka one must stay out of the weka scoping.
+def test_a_registered_public_dataset_that_ignores_the_flag_does_not_honor_the_flag() -> (
+    None
+):
+    """A loader that never reads the flag must stay out of the honoring set.
 
     Dropping the subclass test would fold the effective-mode term into every
     public dataset's key, including the ones whose loader never consults
     ``--ignore-trace-delays`` at all.
     """
-    assert mmap_cache._is_weka_reconstructed(_Formatless("sharegpt")) is False
+    assert mmap_cache._honors_ignore_trace_delays(_Formatless("sharegpt")) is False

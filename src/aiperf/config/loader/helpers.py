@@ -69,6 +69,21 @@ class BenchmarkHelpersMixin:
             if phase.kind == "profiling"
         ]
 
+    def strips_trace_timing(self) -> bool:
+        """Whether ``ignore_trace_delays`` applies to this run.
+
+        Fixed schedule dispatches on the recorded timestamps, so it wins over
+        the flag. A fixed-schedule warmup phase does not count.
+        """
+        from aiperf.plugin.enums import PhaseType
+
+        if not getattr(self.get_default_dataset(), "ignore_trace_delays", False):
+            return False
+        return not any(
+            phase.type == PhaseType.FIXED_SCHEDULE
+            for phase in self.get_profiling_phases()
+        )
+
     def get_warmup_phases(self) -> list[PhaseConfig]:
         """Get warmup-kind phase configs."""
         return [

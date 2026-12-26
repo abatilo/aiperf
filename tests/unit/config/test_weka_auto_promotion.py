@@ -193,8 +193,8 @@ def test_timeline_opt_outs_do_not_touch_other_trace_formats(
     Suppressing promotion for every format is a regression, not a safeguard: a
     50-row timestamped mooncake trace with either flag drops from
     fixed_schedule/50 to concurrency/10, silently replacing most of the
-    workload. Only weka_trace's loader lets fixed schedule override these flags,
-    so only there is there a silent no-op to prevent.
+    workload. ``DatasetResolver`` warns when fixed schedule overrides
+    ``--ignore-trace-delays``, so the override is not silent there.
     """
     import json
 

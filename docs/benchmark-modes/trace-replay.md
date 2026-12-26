@@ -126,6 +126,8 @@ aiperf profile \
     --request-count 100
 ```
 
+`--no-fixed-schedule` ignores the timestamps, but multi-turn sessions still wait for each recorded `delay` between turns. To send each session's turns back to back, add `--ignore-trace-delays`. This flag applies to `mooncake_trace`, `weka_trace`, and `tracelab` files, and to the Hugging Face datasets that replay through those loaders. It has no effect under fixed schedule, including the automatic promotion above, and AIPerf logs a warning in that case.
+
 AIPerf refuses parameter sweeps (e.g. `--concurrency 1,2,4`) against an auto-promoted trace; either pin a single value or pass `--no-fixed-schedule` to keep your sweep semantics.
 
 AIPerf sends the stable replay-session ID in both `X-Correlation-ID` and
