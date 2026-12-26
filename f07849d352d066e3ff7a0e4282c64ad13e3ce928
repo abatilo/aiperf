@@ -1,0 +1,20 @@
+## Intent & Decisions
+Make `--ignore-trace-delays` work for `mooncake_trace` so multi-turn traces can be replayed without recorded pauses, in a form that upstream can accept. The fix honors the flag instead of rejecting it, because the flag's help text already promises this behavior for trace datasets. The rule "fixed schedule wins" lives in one method, `strips_trace_timing()`, that the Mooncake loader, the Weka loader and the cache key all call. Auto-promotion of timestamped traces to fixed schedule was kept on purpose: an existing test shows that suppressing it silently cuts a 50-row trace to 10 requests. Users of timestamped files therefore also need `--no-fixed-schedule`.
+
+## Actions & Verification
+No actions outside the diff. Mock server, 48 requests, concurrency 3: recorded gaps total about 6.2 s without the flag and 0.03 s to 0.2 s with it, no request errors. The new tests fail on the unfixed code and pass now. The full unit suite had 33,426 passes and 2 failures: `test_proxy_zstd_upstream_content_encoding_survives` also fails on unmodified code, and `test_execute_phase_cancelled_mid_pace_drains_pacer_and_closes` failed once under load and passed 6 of 6 reruns with and without this change. Mooncake integration tests passed 8 of 8. The `test-imports` pre-commit hook failed because optional or test packages were missing from the hook environment. Not tested on a real inference server.
+
+## Errors & Mistakes
+The first version emitted the warning in the loader. A dataset cache hit skips the loader, and the message reached only the log file. The warning is now in `DatasetResolver`, which runs on every start and prints to the console.
+
+## Attempts & Outcomes
+`--inter-turn-delay-cap-seconds 0` with `--no-fixed-schedule` removes the pauses on unmodified code, so it is a workaround for older builds.
+
+## Findings & Constraints
+The cache key must use the effective flag, not the raw flag, because the loader bakes the timing into cached turns. `h_cua_perf` rejects the flag on purpose. The Rust implementation already honors the flag generically. `bailian_trace` and Baseten closed-loop runs still ignore the flag silently outside fixed schedule.
+
+## Relevant Files & Commits
+`rust/crates/workloads/src/multiturn.rs` shows the Rust behavior that this change matches. `tests/unit/config/test_weka_auto_promotion.py` pins the auto-promotion decision.
+
+## Open Questions
+The cause of the one-time failure in `test_request_rate.py` was not found. Upstream pull request 1668 rejects the flag for Exgentic datasets, so maintainers may prefer one policy for all formats.
